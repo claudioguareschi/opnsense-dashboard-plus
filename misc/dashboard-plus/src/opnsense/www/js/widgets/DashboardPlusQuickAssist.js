@@ -24,21 +24,26 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
-const {renderTitle, sharedRequest, DashboardPlusWidget} =
+const {renderTitle, sharedRequest, DashboardPlusGraph} =
     await import(`./DashboardPlusCommon.js${new URL(import.meta.url).search}`);
 
 const RECENT_FAILURE_MS = 60000;
 const HISTORY_MS = 60000;
 const STYLE_ID = 'dashboard-plus-quickassist-style';
 
-export default class DashboardPlusQuickAssist extends DashboardPlusWidget(BaseWidget) {
+export default class DashboardPlusQuickAssist extends DashboardPlusGraph(BaseWidget) {
     constructor(config) {
         super(config);
+        this.configurable = true;
         this.tickTimeout = 2;
         this.previous = null;
         this.failureTimes = [];
         this.chart = null;
         this.rateSamples = [];
+    }
+
+    async getWidgetOptions() {
+        return {background_history: this.historyOption()};
     }
 
     getGridOptions() {
@@ -405,6 +410,7 @@ export default class DashboardPlusQuickAssist extends DashboardPlusWidget(BaseWi
     }
 
     _render(sample, rates, health, error = '') {
+        if (this.closed || document.hidden) return;
         const devices = Array.isArray(sample?.devices) ? sample.devices : [];
         this._set('model', devices[0]?.description || '');
         const status = document.getElementById(this._id('status'));
@@ -460,7 +466,7 @@ export default class DashboardPlusQuickAssist extends DashboardPlusWidget(BaseWi
     // the streaming ttl, so the line runs past the left edge instead of stopping inside it.
     _recordRate(rates, at) {
         const now = at || Date.now();
-        this.rateSamples.push({x: now, y: rates.completed});
+        this.rateSamples = [...this.rateSamples, {x: now, y: rates.completed}];
         this.rateSamples = this.rateSamples.filter(sample => sample.x >= now - HISTORY_MS - 10000);
     }
 
@@ -491,17 +497,45 @@ export default class DashboardPlusQuickAssist extends DashboardPlusWidget(BaseWi
         });
     }
 
-    async _sample() {
-        const result = await sharedRequest(this, '/api/dashboardplus/system/qat');
-        const sampledAt = Number(result.sampled_at) * 1000 || Date.now();
-        if (this.previous && sampledAt <= this.previous.at) {
-            return;
+    onBackgroundTick() {
+        if (this.backgroundHistory && this.previous?.devices.size) return this._sample();
+    }
+
+    onVisibilityChanged(visible) {
+        if (this.closed) return;
+        this.pauseChart(this.chart, !visible);
+        if (!visible && !this.backgroundHistory) this.previous = null;
+        if (visible && this.pendingSample) {
+            this.rateSamples = this.rateSamples.filter(s => Date.now() - s.x <= HISTORY_MS + 10000);
+            this._renderChart();
+            this._render(...this.pendingSample);
+            this.pendingSample = null;
         }
-        const health = this._health(result);
-        const rates = this._rates(result);
-        this._recordRate(rates);
-        this._renderChart();
-        this._render(result, rates, health);
+    }
+
+    async _sample() {
+        if (this.historyPaused || this.sampling) return;
+        this.sampling = true;
+        try {
+            const result = await sharedRequest(this, '/api/dashboardplus/system/qat');
+            if (this.historyPaused) return;
+            const sampledAt = Number(result.sampled_at) * 1000 || Date.now();
+            if (this.previous && sampledAt === this.previous.at) return;
+            if (this.previous && (sampledAt < this.previous.at || sampledAt - this.previous.at > 10000)) {
+                this.previous = null;
+            }
+            const health = this._health(result);
+            const rates = this._rates(result);
+            this._recordRate({completed: rates.reset || !result.available ? null : rates.completed});
+            if (globalThis.document?.hidden) {
+                this.pendingSample = [result, rates, health];
+            } else {
+                this._renderChart();
+                this._render(result, rates, health);
+            }
+        } finally {
+            this.sampling = false;
+        }
     }
 
     async onMarkupRendered() {
@@ -524,6 +558,7 @@ export default class DashboardPlusQuickAssist extends DashboardPlusWidget(BaseWi
     }
 
     onWidgetClose() {
+        super.onWidgetClose();
         this.chart?.destroy();
         this.chart = null;
     }

@@ -3,10 +3,10 @@
  * All rights reserved.
  */
 
-const {escapeHtml, renderTitle, ensureStyle, fill, sharedRequest, DashboardPlusWidget, usageColor} =
+const {escapeHtml, renderTitle, ensureStyle, fill, sharedRequest, DashboardPlusGraph, usageColor} =
     await import(`./DashboardPlusCommon.js${new URL(import.meta.url).search}`);
 
-export default class DashboardPlusSystemMetrics extends DashboardPlusWidget(BaseWidget) {
+export default class DashboardPlusSystemMetrics extends DashboardPlusGraph(BaseWidget) {
     constructor(config) {
         super(config);
         this.tickTimeout = 10;
@@ -222,6 +222,7 @@ export default class DashboardPlusSystemMetrics extends DashboardPlusWidget(Base
         renderTitle(this);
         this.fitToContent();
         this.currentConfig = await this.getWidgetConfig();
+        if (this.closed) return;
         this._applyTimeWindow(this.currentConfig);
         this._applyComponentVisibility(this.currentConfig);
         this.cpuSeries = new TimeSeries();
@@ -235,20 +236,89 @@ export default class DashboardPlusSystemMetrics extends DashboardPlusWidget(Base
             {minValue: 0, maxValue: 100}
         );
 
-        // One sample per second for both series, paced by the CPU stream. The tick only
-        // refreshes the latest temperature.
-        this.openEventSource('/api/diagnostics/cpu_usage/stream', event => {
-            const cpu = JSON.parse(event.data).total;
-            this.cpuSeries.append(Date.now(), cpu);
-            if (this.temperatureCelsius !== null) {
-                this.temperatureSeries.append(Date.now(), this.temperatureCelsius);
-            }
-            $(`#${this.id}-cpu-current`).text(`${cpu.toFixed(0)}%`);
-        });
+        this.openEventSource('/api/diagnostics/cpu_usage/stream', event => this._receiveCpu(event));
+        if (document.hidden) this.onVisibilityChanged(false);
+    }
+
+    get backgroundHistory() {
+        return super.backgroundHistory && this.currentConfig?.components?.some(k => k === 'cpu' || k === 'temperature');
+    }
+
+    onVisibilityChanged(visible) {
+        if (this.closed) return;
+        super.onVisibilityChanged(visible);
+        for (const {chart} of this.charts) {
+            if (visible) chart.start();
+            else chart.stop();
+        }
+        if (visible) this._showReadings();
+    }
+
+    // Smoothie normally drops old points on paint. Bound both series while
+    // drawing is stopped and start a fresh trace after a missing run of samples.
+    _addSample(series, at, value) {
+        if (!Number.isFinite(value)) return;
+        const last = series.data.at(-1)?.[0];
+        if (at < last || at - last > 3500) series.clear();
+        series.append(at, value);
+        const first = at - this.windowDuration - 10000;
+        const rows = series.data;
+        while (rows.length > 320 || (rows.length > 1 && rows[1][0] < first)) rows.shift();
+    }
+
+    _temperature(metrics) {
+        const values = Array.isArray(metrics.temperatures)
+            ? metrics.temperatures.map(r => parseFloat(r?.temperature)).filter(Number.isFinite) : [];
+        this.temperatureCelsius = values.length ? Math.max(...values) : null;
+        this.tempAt = Date.now();
+        if (this.temperatureCelsius !== null) this._expandTemperatureScale(this.temperatureCelsius);
+    }
+
+    _showReadings() {
+        if (this.closed || document.hidden) return;
+        if (Number.isFinite(this.cpu)) {
+            $(`#${this.id}-cpu-current`).text(`${this.cpu.toFixed(0)}%`);
+        }
+        const c = this.temperatureCelsius;
+        $(`#${this.id}-temperature-current`).text(c === null || Date.now() - this.tempAt > 20000
+            ? this.translations.unavailable : c.toFixed(1) + ' °C');
+    }
+
+    async _hiddenTemperature(now) {
+        if (this.tempBusy || (now >= this.tempAttempt && now - this.tempAttempt < 10000) ||
+                (now >= this.tempAt && now - this.tempAt < 9800)) return;
+        this.tempBusy = true;
+        this.tempAttempt = now;
+        try {
+            const metrics = await sharedRequest(this, '/api/dashboardplus/system/metrics');
+            if (!this.closed && document.hidden && metrics?.status === 'ok') this._temperature(metrics);
+        } catch {
+            // Leave a gap if the sensor stays unavailable. Retry on the next interval.
+        } finally {
+            this.tempBusy = false;
+        }
+    }
+
+    _receiveCpu(event) {
+        if (this.historyPaused || event.target !== this.eventSource) return;
+        const cpu = JSON.parse(event.data)?.total;
+        if (!Number.isFinite(cpu)) return;
+        const now = Date.now();
+        this.cpu = cpu;
+        this._addSample(this.cpuSeries, now, cpu);
+        if (now >= this.tempAt && now - this.tempAt <= 20000) {
+            this._addSample(this.temperatureSeries, now, this.temperatureCelsius);
+        }
+        // Use the stream as a clock when hidden timers are throttled.
+        if (document.hidden && this.currentConfig.components.includes('temperature')) {
+            this._hiddenTemperature(now);
+        }
+        this._showReadings();
     }
 
     async getWidgetOptions() {
         return {
+            background_history: this.historyOption(),
             components: {
                 title: this.translations.components,
                 type: 'select_multiple',
@@ -292,13 +362,17 @@ export default class DashboardPlusSystemMetrics extends DashboardPlusWidget(Base
 
     onWidgetClose() {
         super.onWidgetClose();
-        this.charts.forEach(({chart}) => chart.stop());
+        for (const {chart} of this.charts) {
+            chart.stop();
+            for (const entry of [...chart.seriesSet]) chart.removeTimeSeries(entry.timeSeries);
+        }
         this.charts = [];
     }
 
     async onWidgetTick() {
         // One request for everything below, shared with Thermal Sensors+ and System Information+.
         const metrics = await sharedRequest(this, '/api/dashboardplus/system/metrics');
+        if (this.closed) return;
         if (metrics?.status !== 'ok') {
             throw new Error('System metrics are unavailable');
         }
@@ -313,20 +387,8 @@ export default class DashboardPlusSystemMetrics extends DashboardPlusWidget(Base
         }
         $(`#${this.id}-cpu-load`).text(`${this.translations.load}: ${metrics.load || this.translations.unavailable}`);
 
-        const readings = Array.isArray(metrics.temperatures)
-            ? metrics.temperatures.filter(reading => Number.isFinite(parseFloat(reading.temperature)))
-            : [];
-        if (readings.length > 0) {
-            const hottest = readings.reduce((current, reading) =>
-                parseFloat(reading.temperature) > parseFloat(current.temperature) ? reading : current
-            );
-            const celsius = parseFloat(hottest.temperature);
-            this.temperatureCelsius = celsius;
-            this._expandTemperatureScale(celsius);
-            $(`#${this.id}-temperature-current`).text(`${celsius.toFixed(1)} °C`);
-        } else {
-            $(`#${this.id}-temperature-current`).text(this.translations.unavailable);
-        }
+        this._temperature(metrics);
+        this._showReadings();
 
         const stateCurrent = parseInt(metrics.states?.current, 10);
         const stateLimit = parseInt(metrics.states?.limit, 10);

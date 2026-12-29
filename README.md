@@ -432,6 +432,13 @@ Twelve widgets that sit next to OPNsense's built-in ones in **Add widget**. Ever
 locally from the firewall's own API. Each widget's options are in its settings dialog (gear icon
 on the widget).
 
+Traffic Graph+, System Metrics+, DNS Health+ and QuickAssist+ each have a *Keep graph history
+while tab is hidden* checkbox. It is off by default. Enable it on the widgets you want to watch
+to keep their rolling history when you switch tabs. Each open tab can keep streams or requests
+active on the firewall. The history lives in the tab and clears on reload. Browser throttling,
+sleep or a lost connection can leave gaps. DNS Health+ reads only the Unbound query counter
+in the background. Its full statistics still wait for the tab to become visible.
+
 **Access.** The *Dashboard: Dashboard Plus widgets* privilege covers only the plugin's own system
 details. The data a widget shows from OPNsense itself stays under OPNsense's own privileges, as for
 OPNsense's own widgets: a user sees a widget only with the privileges for everything it reads (for

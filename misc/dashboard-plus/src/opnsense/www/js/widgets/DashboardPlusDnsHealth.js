@@ -3,7 +3,7 @@
  * All rights reserved.
  */
 
-const {escapeHtml, renderTitle, DashboardPlusWidget} =
+const {escapeHtml, renderTitle, DashboardPlusGraph} =
     await import(`./DashboardPlusCommon.js${new URL(import.meta.url).search}`);
 
 const STYLE_ID = 'dashboard-plus-dns-health-style';
@@ -12,7 +12,7 @@ const STYLE_ID = 'dashboard-plus-dns-health-style';
 // its minute of history for about 15 ms of firewall CPU each, where the full statistics cost 100 ms.
 const QUERY_RATE_POLL_MS = 2000;
 
-export default class DashboardPlusDnsHealth extends DashboardPlusWidget(BaseWidget) {
+export default class DashboardPlusDnsHealth extends DashboardPlusGraph(BaseWidget) {
     constructor(config) {
         super(config);
         this.configurable = true;
@@ -381,6 +381,7 @@ export default class DashboardPlusDnsHealth extends DashboardPlusWidget(BaseWidg
     }
 
     _formatRate(value) {
+        if (value == null) return '—';
         const number = this._asNumber(value);
         return number === null ? '—' : `${number < 10 ? number.toFixed(1) : Math.round(number)}/s`;
     }
@@ -468,22 +469,39 @@ export default class DashboardPlusDnsHealth extends DashboardPlusWidget(BaseWidg
         };
     }
 
-    // serverAt: Unbound's clock at the read (seconds), when known. Samples are placed by this
-    // browser's clock; the time between two reads is Unbound's when both have it, so one read
-    // handed to several viewers (or twice) adds nothing, and the clocks are never mixed.
+    // Use the Unbound clock when both reads have it. A cached read counts once.
     _recordQueryRate(totalQueries, serverAt = null) {
         const now = Date.now();
-        if (totalQueries !== null && this.previousSample) {
-            const elapsed = serverAt !== null && this.previousSample.serverAt !== null
-                ? serverAt - this.previousSample.serverAt : (now - this.previousSample.at) / 1000;
-            const delta = totalQueries - this.previousSample.queries;
-            if (elapsed > 0 && delta >= 0) {
-                this.queryRateSamples.push({at: now, ratePerSecond: delta / elapsed});
-            }
+        this._trimRate(now);
+        if (!Number.isFinite(totalQueries) || totalQueries < 0) return;
+        const previous = this.previousSample;
+        if (previous && serverAt !== null && serverAt === previous.serverAt && totalQueries === previous.queries) return;
+        this.previousSample = {queries: totalQueries, at: now, serverAt};
+        if (!previous) return;
+        const elapsed = serverAt !== null && previous.serverAt !== null
+            ? serverAt - previous.serverAt : (now - previous.at) / 1000;
+        const delta = totalQueries - previous.queries;
+        if (elapsed > 0 && elapsed <= 6 && delta >= 0 && now - previous.at <= 6500) {
+            this.queryRateSamples.push({at: now, ratePerSecond: delta / elapsed});
+        } else if (this.queryRateSamples.length && (elapsed > 6 || now - previous.at > 6500)) {
+            this.queryRateSamples.push({at: now, ratePerSecond: null});
         }
-        this.queryRateSamples = this.queryRateSamples.filter(sample => sample.at >= now - 60 * 1000);
-        if (totalQueries !== null) {
-            this.previousSample = {queries: totalQueries, at: now, serverAt};
+    }
+
+    _trimRate(now) {
+        this.queryRateSamples = this.queryRateSamples.filter(s => s.at >= now - 60000).slice(-63);
+    }
+
+    onVisibilityChanged(visible) {
+        if (this.closed) return;
+        this.pauseChart(this.queryRateChart, !visible);
+        if (!visible && !this.backgroundHistory) {
+            this.previousSample = null;
+            if (this.queryRateSamples.length) this.queryRateSamples.push({at: Date.now(), ratePerSecond: null});
+        }
+        if (visible) {
+            this._trimRate(Date.now());
+            this._render();
         }
     }
 
@@ -617,6 +635,7 @@ export default class DashboardPlusDnsHealth extends DashboardPlusWidget(BaseWidg
     }
 
     _render() {
+        if (this.closed || document.hidden) return;
         const status = this._status();
         const stats = this._stats();
         const dot = $(`#${this._elementId('dot')}`);
@@ -678,27 +697,33 @@ export default class DashboardPlusDnsHealth extends DashboardPlusWidget(BaseWidg
     }
 
     async _pollQueryRate() {
-        if (this.loading || this.queryRatePolling) {
+        if (this.loading || this.queryRatePolling || this.historyPaused) {
             return;
         }
         this.queryRatePolling = true;
         try {
             // only the query total: the full statistics come with the regular refresh
             const result = await this.ajaxCall('/api/dashboardplus/dns/queries');
-            if (result?.status === 'ok') {
+            if (this.historyPaused) return;
+            if (result?.status === 'ok' && result.queries != null) {
                 // timed by Unbound's own clock at the read: a read shared by several viewers
                 // (configd caches it for a second) then counts once and at its real time
-                this._recordQueryRate(this._asNumber(result.queries), this._asNumber(result.at));
+                this._recordQueryRate(this._asNumber(result.queries), result.at == null ? null : this._asNumber(result.at));
             }
-            this._renderMetrics();
-            this._renderQueryRate();
+            if (!globalThis.document?.hidden) {
+                this._renderMetrics();
+                this._renderQueryRate();
+            }
         } finally {
             this.queryRatePolling = false;
         }
     }
 
     _startQueryRatePolling() {
+        if (this.closed) return;
         clearInterval(this.queryRateTimer);
+        // Establish the baseline from the same counter as subsequent reads.
+        this._pollQueryRate().catch(() => {});
         this.queryRateTimer = setInterval(() => {
             this._pollQueryRate().catch(() => {});
         }, QUERY_RATE_POLL_MS);
@@ -724,9 +749,8 @@ export default class DashboardPlusDnsHealth extends DashboardPlusWidget(BaseWidg
             upstreams: value(3, {rows: []})?.rows || [],
             recent: value(4, {queries: [], types: {}})
         };
-        this._recordQueryRate(this._asNumber(this.data.stats?.data?.total?.num?.queries));
         this.loading = false;
-        this._refreshTotals();
+        if (!this.closed && !globalThis.document?.hidden) this._refreshTotals();
     }
 
     _applyConfig(config = {}) {
@@ -763,6 +787,7 @@ export default class DashboardPlusDnsHealth extends DashboardPlusWidget(BaseWidg
 
     async getWidgetOptions() {
         return {
+            background_history: this.historyOption(),
             refresh_interval: {
                 title: this.translations.refresh_interval,
                 type: 'select',

@@ -356,8 +356,8 @@ export const DashboardPlusWidget = Base => class extends Base {
     }
 
     /*
-     * A dashboard in a background tab refreshes nothing: browsers still fire its timers (once a
-     * minute), and every refresh starts work on the firewall. The widget's own onWidgetTick runs
+     * Skip regular refreshes in a hidden tab. A graph can still collect a sample on this
+     * tick without rendering the whole widget. The widget's own onWidgetTick runs
      * again once, as soon as the tab is visible, when a refresh was skipped meanwhile.
      */
     _pauseWhileHidden() {
@@ -369,7 +369,7 @@ export const DashboardPlusWidget = Base => class extends Base {
         this.onWidgetTick = (...args) => {
             if (document.hidden) {
                 skipped = true;
-                return Promise.resolve();
+                return this.onBackgroundTick?.() ?? Promise.resolve();
             }
             skipped = false;
             return tick.apply(this, args);
@@ -454,6 +454,60 @@ export const DashboardPlusWidget = Base => class extends Base {
 
     /* Hook for widgets that must redraw when their width changes (charts). */
     onWidthChanged(width) {
+    }
+};
+
+// Only the four live graphs opt in. The setting belongs to the individual widget,
+// so an old layout and a new graph both leave background collection off.
+export const DashboardPlusGraph = Base => class extends DashboardPlusWidget(Base) {
+    historyOption() {
+        return {
+            title: this.translations.background_history,
+            type: 'checkbox',
+            id: this.id + '-background-history',
+            default: false
+        };
+    }
+
+    get backgroundHistory() {
+        return this.config?.widget?.background_history === true;
+    }
+
+    get historyPaused() {
+        return this.closed || (document.hidden && !this.backgroundHistory);
+    }
+
+    openEventSource(url, onMessage) {
+        // A pending connection timeout can call this after removal or a tab switch.
+        if (this.closed) return;
+        if (document.hidden && !this.backgroundHistory) {
+            this.eventSourceUrl = url;
+            this.eventSourceOnData = onMessage;
+            return;
+        }
+        super.openEventSource(url, onMessage);
+    }
+
+    onVisibilityChanged(visible) {
+        if (this.closed) return;
+        // Let BaseWidget resume a closed stream. An open or reconnecting stream
+        // already has a connection and must not be opened a second time.
+        const disconnected = !this.eventSource || this.eventSource.readyState === EventSource.CLOSED;
+        if (visible ? disconnected : !this.backgroundHistory) {
+            super.onVisibilityChanged(visible);
+        }
+    }
+
+    pauseChart(chart, pause) {
+        if (chart) {
+            chart.options.plugins.streaming.pause = pause;
+            chart.update('quiet');
+        }
+    }
+
+    onWidgetClose() {
+        this.closed = true;
+        super.onWidgetClose();
     }
 };
 

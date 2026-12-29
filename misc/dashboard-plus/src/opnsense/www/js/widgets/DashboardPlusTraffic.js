@@ -3,13 +3,14 @@
  * All rights reserved.
  */
 
-const {escapeHtml, renderTitle, mergeOrder, makeSortable, formatBitRate, ensureStyle, DashboardPlusWidget} =
+const {escapeHtml, renderTitle, mergeOrder, makeSortable, formatBitRate, ensureStyle, DashboardPlusGraph} =
     await import(`./DashboardPlusCommon.js${new URL(import.meta.url).search}`);
 
-export default class DashboardPlusTraffic extends DashboardPlusWidget(BaseWidget) {
+export default class DashboardPlusTraffic extends DashboardPlusGraph(BaseWidget) {
     constructor(config) {
         super(config);
         this.configurable = true;
+        this.pending = [];
         this.charts = {};
         this.buildPromise = null;
         this.currentConfig = null;
@@ -190,25 +191,77 @@ export default class DashboardPlusTraffic extends DashboardPlusWidget(BaseWidget
         this.config.callbacks?.updateGrid?.();
     }
 
-    _appendPoint(chart, intf, sample, time) {
-        chart.config.data.datasets.forEach(dataset => {
-            if (dataset.intf !== intf) {
-                return;
+    openEventSource(url, onMessage) {
+        super.openEventSource(url, onMessage);
+        // The stream starts each connection with a new byte-delta baseline.
+        this.eventSource?.addEventListener('open', () => { this.newStream = true; });
+    }
+
+    onVisibilityChanged(visible) {
+        if (this.closed) return;
+        super.onVisibilityChanged(visible);
+        for (const chart of Object.values(this.charts)) {
+            this.pauseChart(chart, !visible);
+        }
+        if (visible) this._drawPending();
+    }
+
+    _queueTraffic(data) {
+        const now = Date.now();
+        const serverTime = data.time * 1000;
+        // Keep the spacing of messages delivered in a burst. The realtime axis
+        // uses browser time, which can differ from the firewall's clock.
+        this.clockOffset ??= now - serverTime;
+        if (serverTime + this.clockOffset > now + 1500 || serverTime < this.lastServerTime) {
+            this.clockOffset = now - serverTime;
+            this.newStream = true;
+        }
+        this.lastServerTime = serverTime;
+        const x = Math.round(serverTime + this.clockOffset);
+        this.pending.push({data, x, reset: this.newStream});
+        this.newStream = false;
+        // One sample per second, plus the streaming TTL and one baseline.
+        const cutoff = now - this.windowDuration - 10000;
+        while (this.pending.length > 320 || (this.pending.length > 1 && this.pending[1].x < cutoff)) {
+            this.pending.shift();
+        }
+    }
+
+    _drawPending() {
+        if (!this.currentConfig || !this.pending.length) return;
+        const cutoff = Date.now() - this.windowDuration - 10000;
+        for (const chart of Object.values(this.charts)) {
+            for (const series of chart.data.datasets) {
+                const points = series.data;
+                let expired = 0;
+                while (expired < points.length && points[expired].x < cutoff) ++expired;
+                if (expired) points.splice(0, expired);
+                for (const {data, x, reset} of this.pending) {
+                    const elapsed = data.time - series.lastTime;
+                    series.lastTime = data.time;
+                    if (x < cutoff || x <= points.at(-1)?.x) continue;
+                    const bytes = data.interfaces[series.intf]?.[series.direction];
+                    const valid = !reset && elapsed > 0 && elapsed < 3 && Number.isFinite(bytes) && bytes >= 0;
+                    if (valid || points.length) {
+                        points.push({x, y: valid ? Math.round(bytes * 8 / elapsed) : null});
+                    }
+                }
             }
-            const elapsed = time - dataset.lastTime;
-            if (elapsed > 0) {
-                dataset.data.push({x: Date.now(), y: Math.round((sample[dataset.direction] / elapsed) * 8)});
-            }
-            dataset.lastTime = time;
-        });
+            chart.update('quiet');
+        }
+        this.pending = [];
     }
 
     async _onMessage(event) {
+        if (this.closed || event.target !== this.eventSource) return;
         const data = JSON.parse(event.data);
+        if (!Number.isFinite(data?.time) || !data.interfaces) return;
         this.lastData = data;
+        this._queueTraffic(data);
         // Messages arrive every second while the first build awaits the widget config;
         // share one build so the canvases are never claimed twice.
         this.buildPromise ??= this.getWidgetConfig().then(config => {
+            if (this.closed) return;
             this.currentConfig = config;
             this._build(data, config);
         }).catch(error => {
@@ -216,10 +269,7 @@ export default class DashboardPlusTraffic extends DashboardPlusWidget(BaseWidget
             throw error;
         });
         await this.buildPromise;
-        Object.entries(data.interfaces).forEach(([id, sample]) => {
-            Object.values(this.charts).forEach(chart => this._appendPoint(chart, id, sample, data.time));
-        });
-        Object.values(this.charts).forEach(chart => chart.update('quiet'));
+        if (!this.closed && !document.hidden) this._drawPending();
     }
 
     getMarkup() {
@@ -273,6 +323,7 @@ export default class DashboardPlusTraffic extends DashboardPlusWidget(BaseWidget
         const data = await this.ajaxCall('/api/diagnostics/traffic/interface');
         const interfaces = Object.entries(data.interfaces || {}).map(([id, intf]) => ({value: id, label: intf.name}));
         return {
+            background_history: this.historyOption(),
             display: {
                 title: this.translations.display,
                 type: 'select',
@@ -320,6 +371,7 @@ export default class DashboardPlusTraffic extends DashboardPlusWidget(BaseWidget
     }
 
     onWidgetClose() {
+        this.pending = [];
         super.onWidgetClose();
         this._destroyCharts();
     }

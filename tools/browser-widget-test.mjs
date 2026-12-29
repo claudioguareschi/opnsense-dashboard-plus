@@ -32,6 +32,7 @@ const renderTitle = () => {};
 const ensureStyle = () => {};
 const sharedRequest = (widget, url) => widget.ajaxCall(url);
 const DashboardPlusWidget = Base => Base;
+const DashboardPlusGraph = Base => Base;
 const fill = (template, values) => String(template).replace(/\\{(\\w+)\\}/g, (match, name) => (name in values ? String(values[name]) : match));
 const mergeOrder = (order, selected) => {
     const current = [...new Set(Array.isArray(order) ? order : [])];

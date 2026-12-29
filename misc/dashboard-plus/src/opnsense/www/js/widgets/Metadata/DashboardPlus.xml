@@ -95,6 +95,7 @@
         <translations>
             <title>Traffic Graph+</title>
             <dashboard_title>Traffic Graph</dashboard_title>
+            <background_history>Keep graph history while tab is hidden</background_history>
             <trafficin>Traffic In</trafficin>
             <trafficout>Traffic Out</trafficout>
             <display>Display</display>
@@ -121,6 +122,7 @@
         <translations>
             <title>System Metrics+</title>
             <dashboard_title>System Metrics</dashboard_title>
+            <background_history>Keep graph history while tab is hidden</background_history>
             <components>Components</components>
             <cpu>CPU</cpu>
             <temperature>Temperature</temperature>
@@ -340,6 +342,7 @@
         <translations>
             <title>DNS Health+</title>
             <dashboard_title>DNS Health</dashboard_title>
+            <background_history>Keep graph history while tab is hidden</background_history>
             <resolver>Unbound</resolver>
             <running>Running</running>
             <stopped>Stopped</stopped>
@@ -423,6 +426,7 @@
         <translations>
             <title>QuickAssist+</title>
             <dashboard_title>QuickAssist</dashboard_title>
+            <background_history>Keep graph history while tab is hidden</background_history>
             <active>Active</active>
             <degraded>Degraded</degraded>
             <fault>Fault</fault>
