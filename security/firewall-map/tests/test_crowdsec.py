@@ -256,6 +256,33 @@ class KeyTest(unittest.TestCase):
             os.unlink(handle.name)
         self.assertEqual(CROWDSEC.api_address("/nonexistent"), CROWDSEC.DEFAULT_API)
 
+    def test_the_local_api_sees_a_name_and_a_version(self):
+        # CrowdSec splits the user agent at "/" and warns on every request unless that gives two parts (#33)
+        import http.server
+        import threading
+        seen = []
+
+        class LocalAPI(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.headers["User-Agent"], self.headers["X-Api-Key"], self.path))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"new": null, "deleted": null}')
+
+            def log_message(self, *arguments):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), LocalAPI)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        for version, expected in (("0.67.5", "firewallmap/0.67.5"), (None, "firewallmap/unknown"),
+                                  ("1/2\r\nX: y", "firewallmap/12Xy")):
+            with self.subTest(version=version), mock.patch.object(CROWDSEC, "installed_version", return_value=version):
+                answer = CROWDSEC.stream("key", True, address=f"127.0.0.1:{server.server_port}")
+                self.assertEqual(answer, {"new": [], "deleted": []})
+                self.assertEqual(seen.pop(), (expected, "key", "/v1/decisions/stream?startup=true"))
+
 
 class ThreatFactsTest(unittest.TestCase):
     def test_lists_fields_labels_and_evidence(self):

@@ -52,6 +52,8 @@ HOSTNAME_MARKER = f"{RUN_DIR}/hostnames_request"
 # how long the collector's last sample took, per phase (the Status page shows it)
 COLLECTOR_TIMINGS = f"{RUN_DIR}/collector_timings.json"
 RC_SCRIPT = "/usr/local/etc/rc.d/firewallmap"
+# written by the plugins framework from the package's PLUGIN_VERSION
+VERSION_FILE = "/usr/local/opnsense/version/firewall-map"
 CACHE_DB = f"{STATE_DIR}/cache.db"
 # the threat review history (statuses and notes): operator data, kept apart from the caches so a
 # damaged or deleted cache can never take it along
@@ -229,6 +231,12 @@ def read_json(path):
     except (OSError, ValueError):
         return {}
     return value if isinstance(value, dict) else {}
+
+
+def installed_version():
+    """The installed Firewall Map package version (e.g. 0.59 or the development build 0.59.1)."""
+    version = read_json(VERSION_FILE).get("product_version")
+    return version if isinstance(version, str) and version else None
 
 
 def requested(marker, seconds, now=None):

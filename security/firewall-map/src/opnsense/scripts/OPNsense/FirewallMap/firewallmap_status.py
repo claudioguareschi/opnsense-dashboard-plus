@@ -40,18 +40,12 @@ import firewallmap_geodb as geodb
 from firewallmap_collector import IDLE_SECONDS, recording_wanted
 from lib.config import abuseipdb_key, settings, widget_in_use
 from lib.blocklists import FEEDS, list_label
-from lib.common import COLLECTOR_TIMINGS, OUTPUT_FILE, REQUEST_MARKER, geodb_view, read_json, secure_umask
+from lib.common import (
+    COLLECTOR_TIMINGS, OUTPUT_FILE, REQUEST_MARKER, geodb_view, installed_version, read_json, secure_umask,
+)
 from lib.collector import PROTOCOL_VERSION, kernel_version
 
 PID_FILE = "/var/run/firewallmap.pid"
-# written by the plugins framework from the package's PLUGIN_VERSION
-VERSION_FILE = "/usr/local/opnsense/version/firewall-map"
-
-
-def installed_version():
-    """The installed Firewall Map package version (e.g. 0.59 or the development build 0.59.1)."""
-    version = read_json(VERSION_FILE).get("product_version")
-    return version if isinstance(version, str) and version else None
 
 
 def modified(path):

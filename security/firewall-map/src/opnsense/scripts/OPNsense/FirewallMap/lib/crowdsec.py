@@ -49,7 +49,7 @@ import time
 import urllib.error
 import urllib.request
 
-from .common import STATE_DIR, log_notice, log_warning, public_ip
+from .common import STATE_DIR, installed_version, log_notice, log_warning, public_ip
 
 CSCLI = "/usr/local/bin/cscli"
 # the CrowdSec plugin's PF tables
@@ -326,11 +326,17 @@ class StreamRefused(CrowdSecError):
     """The local API refused the key (deleted or replaced registration)."""
 
 
+def user_agent():
+    """name/version, as the local API expects of a bouncer: it splits at the one slash, shows both in
+    `cscli bouncers list`, and logs every request of any other form as a bad user agent (#33)."""
+    return f"{BOUNCER}/{re.sub(r'[^A-Za-z0-9._-]', '', installed_version() or '') or 'unknown'}"
+
+
 def stream(key, startup, address=None, timeout=TIMEOUT_SECONDS):
     """One answer of the decision stream: {"new": [...], "deleted": [...]}."""
     request = urllib.request.Request(
         f"http://{address or api_address()}/v1/decisions/stream?startup={'true' if startup else 'false'}",
-        headers={"X-Api-Key": key, "User-Agent": "firewallmap"})
+        headers={"X-Api-Key": key, "User-Agent": user_agent()})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             body = response.read(MAX_STREAM_BYTES + 1)

@@ -117,7 +117,7 @@ class StatusTest(unittest.TestCase):
     def test_installed_version_comes_from_the_package_version_file(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "firewall-map")
-            with mock.patch.object(STATUS, "VERSION_FILE", path):
+            with mock.patch("lib.common.VERSION_FILE", path):
                 self.assertIsNone(STATUS.installed_version())
                 with open(path, "w") as handle:
                     json.dump({"product_name": "firewall-map", "product_version": "0.59.1"}, handle)
