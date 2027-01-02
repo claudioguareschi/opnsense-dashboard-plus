@@ -109,6 +109,7 @@
             <seconds_20>20 seconds</seconds_20>
             <minute_1>1 minute</minute_1>
             <minutes_5>5 minutes</minutes_5>
+            <background_history>Keep history while the tab is hidden</background_history>
             <drag_to_reorder>Drag to reorder</drag_to_reorder>
         </translations>
     </dashboardplustraffic>
@@ -139,6 +140,7 @@
             <seconds_20>20 seconds</seconds_20>
             <minute_1>1 minute</minute_1>
             <minutes_5>5 minutes</minutes_5>
+            <background_history>Keep history while the tab is hidden</background_history>
         </translations>
     </dashboardplussystemmetrics>
     <dashboardplusthermalsensors>

@@ -6,6 +6,9 @@
 const {escapeHtml, renderTitle, ensureStyle, fill, sharedRequest, DashboardPlusWidget, usageColor} =
     await import(`./DashboardPlusCommon.js${new URL(import.meta.url).search}`);
 
+// Reads are 10 s apart: a temperature older than this is not drawn as if it were current.
+const TEMPERATURE_MAX_AGE = 30000;
+
 export default class DashboardPlusSystemMetrics extends DashboardPlusWidget(BaseWidget) {
     constructor(config) {
         super(config);
@@ -14,6 +17,7 @@ export default class DashboardPlusSystemMetrics extends DashboardPlusWidget(Base
         this.cpuSeries = null;
         this.temperatureSeries = null;
         this.temperatureCelsius = null;
+        this.temperatureReadAt = 0;
         this.charts = [];
         this.windowDuration = 60000;
         this.currentConfig = null;
@@ -235,16 +239,57 @@ export default class DashboardPlusSystemMetrics extends DashboardPlusWidget(Base
             {minValue: 0, maxValue: 100}
         );
 
-        // One sample per second for both series, paced by the CPU stream. The tick only
-        // refreshes the latest temperature.
-        this.openEventSource('/api/diagnostics/cpu_usage/stream', event => {
-            const cpu = JSON.parse(event.data).total;
-            this.cpuSeries.append(Date.now(), cpu);
-            if (this.temperatureCelsius !== null) {
-                this.temperatureSeries.append(Date.now(), this.temperatureCelsius);
+        this.openEventSource('/api/diagnostics/cpu_usage/stream', event => this._onCpu(JSON.parse(event.data).total));
+    }
+
+    // A hidden tab has nothing to collect when neither graph is shown.
+    collectsWhileHidden() {
+        const components = this.currentConfig?.components || this._componentNames();
+        return super.collectsWhileHidden() && (components.includes('cpu') || components.includes('temperature'));
+    }
+
+    // One sample per second for both series, paced by the CPU stream. The tick only refreshes the
+    // latest temperature; a hidden tab has no ticks, so there the stream paces that as well.
+    _onCpu(cpu) {
+        const now = Date.now();
+        this.cpuSeries.append(now, cpu);
+        if (this.temperatureCelsius !== null && now - this.temperatureReadAt < TEMPERATURE_MAX_AGE) {
+            this.temperatureSeries.append(now, this.temperatureCelsius);
+        }
+        if (document.hidden) {
+            this._refreshHiddenTemperature(now);
+            // Smoothie drops what left the window only while it draws
+            [this.cpuSeries, this.temperatureSeries].forEach(series => series.dropOldData(now - this.windowDuration - 10000, 2));
+        }
+        $(`#${this.id}-cpu-current`).text(`${cpu.toFixed(0)}%`);
+    }
+
+    _refreshHiddenTemperature(now) {
+        const components = this.currentConfig?.components || this._componentNames();
+        if (!components.includes('temperature') || now - (this.temperatureAskedAt ?? 0) < this.tickTimeout * 1000) {
+            return;
+        }
+        this.temperatureAskedAt = now;
+        sharedRequest(this, '/api/dashboardplus/system/metrics').then(metrics => {
+            if (!this.closed && metrics?.status === 'ok') {
+                this._showTemperature(metrics.temperatures);
             }
-            $(`#${this.id}-cpu-current`).text(`${cpu.toFixed(0)}%`);
-        });
+        }).catch(() => {});  // asked again after the next interval
+    }
+
+    // The hottest sensor's reading.
+    _showTemperature(temperatures) {
+        const readings = (Array.isArray(temperatures) ? temperatures : [])
+            .map(reading => parseFloat(reading.temperature)).filter(Number.isFinite);
+        const $current = $(`#${this.id}-temperature-current`);
+        if (!readings.length) {
+            $current.text(this.translations.unavailable);
+            return;
+        }
+        this.temperatureCelsius = Math.max(...readings);
+        this.temperatureReadAt = Date.now();
+        this._expandTemperatureScale(this.temperatureCelsius);
+        $current.text(`${this.temperatureCelsius.toFixed(1)} °C`);
     }
 
     async getWidgetOptions() {
@@ -269,7 +314,8 @@ export default class DashboardPlusSystemMetrics extends DashboardPlusWidget(Base
                     {value: '300', label: this.translations.minutes_5}
                 ],
                 default: '60'
-            }
+            },
+            background_history: this.backgroundHistoryOption()
         };
     }
 
@@ -313,20 +359,7 @@ export default class DashboardPlusSystemMetrics extends DashboardPlusWidget(Base
         }
         $(`#${this.id}-cpu-load`).text(`${this.translations.load}: ${metrics.load || this.translations.unavailable}`);
 
-        const readings = Array.isArray(metrics.temperatures)
-            ? metrics.temperatures.filter(reading => Number.isFinite(parseFloat(reading.temperature)))
-            : [];
-        if (readings.length > 0) {
-            const hottest = readings.reduce((current, reading) =>
-                parseFloat(reading.temperature) > parseFloat(current.temperature) ? reading : current
-            );
-            const celsius = parseFloat(hottest.temperature);
-            this.temperatureCelsius = celsius;
-            this._expandTemperatureScale(celsius);
-            $(`#${this.id}-temperature-current`).text(`${celsius.toFixed(1)} °C`);
-        } else {
-            $(`#${this.id}-temperature-current`).text(this.translations.unavailable);
-        }
+        this._showTemperature(metrics.temperatures);
 
         const stateCurrent = parseInt(metrics.states?.current, 10);
         const stateLimit = parseInt(metrics.states?.limit, 10);

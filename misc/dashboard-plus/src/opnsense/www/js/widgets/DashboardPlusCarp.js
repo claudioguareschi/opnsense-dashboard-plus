@@ -291,6 +291,7 @@ export default class DashboardPlusCarp extends DashboardPlusWidget(BaseWidget) {
     }
 
     onWidgetClose() {
+        super.onWidgetClose();
         $(`#${this.id}-carp`).off('click');
     }
 }

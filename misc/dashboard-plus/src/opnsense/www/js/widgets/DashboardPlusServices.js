@@ -372,6 +372,7 @@ export default class DashboardPlusServices extends DashboardPlusWidget(BaseWidge
     }
 
     onWidgetClose() {
+        super.onWidgetClose();
         $(`#${this._elementId('root')}`).off('.dashboard-plus-services');
     }
 

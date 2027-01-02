@@ -332,6 +332,9 @@ export function ensureStyle() {
     }
 }
 
+// A stream that sends every second and said nothing for this long is lost.
+const STREAM_SILENCE = 10000;
+
 // A cap far above any widget: the widget grows with its content.
 const AUTO_HEIGHT = 10000;
 
@@ -383,8 +386,63 @@ export const DashboardPlusWidget = Base => class extends Base {
     }
 
     onWidgetClose() {
+        this.closed = true;
         super.onWidgetClose?.();
         document.removeEventListener('visibilitychange', this._onVisibilityChange);
+    }
+
+    /* The option of the graphs fed by a stream (Traffic Graph+, System Metrics+). */
+    backgroundHistoryOption() {
+        return {
+            title: this.translations.background_history,
+            type: 'checkbox',
+            id: `${this.id}-background-history`,
+            default: false
+        };
+    }
+
+    /*
+     * Whether the widget's stream stays open in a hidden tab. Only a stream can feed a graph
+     * there: browsers slow the timers of a hidden tab down to one a minute.
+     */
+    collectsWhileHidden() {
+        return this.config?.widget?.background_history === true;
+    }
+
+    /*
+     * BaseWidget opens a stream again when it did not connect within a few seconds, also when the
+     * tab was hidden or the widget removed meanwhile. In a hidden tab only note what to open:
+     * onVisibilityChanged opens it.
+     */
+    openEventSource(url, onMessage) {
+        if (this.closed) {
+            return;
+        }
+        if (document.hidden && !this.collectsWhileHidden()) {
+            this.eventSourceUrl = url;
+            this.eventSourceOnData = onMessage;
+            return;
+        }
+        super.openEventSource(url, onMessage);
+        this.streamedAt = Date.now();
+        this.eventSource?.addEventListener('message', () => {
+            this.streamedAt = Date.now();
+        });
+    }
+
+    onVisibilityChanged(visible) {
+        if (this.closed) {
+            return;
+        }
+        if (this.collectsWhileHidden()) {
+            // the stream stayed open: open it again only when it was lost (the computer slept)
+            const alive = this.eventSource && this.eventSource.readyState !== EventSource.CLOSED
+                && Date.now() - this.streamedAt < STREAM_SILENCE;
+            if (!visible || alive) {
+                return;
+            }
+        }
+        super.onVisibilityChanged(visible);
     }
 
     _gridItem() {

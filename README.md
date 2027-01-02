@@ -436,6 +436,15 @@ Twelve widgets that sit next to OPNsense's built-in ones in **Add widget**. Ever
 locally from the firewall's own API. Each widget's options are in its settings dialog (gear icon
 on the widget).
 
+A dashboard in a hidden browser tab rests: no widget reads anything from the firewall until you
+come back, and the live graphs show the time in between as a gap. Traffic Graph+ and System
+Metrics+ have a *Keep history while the tab is hidden* option, off by default, for watching a
+transfer from another tab. Their stream then stays open and the graph is complete when you return
+(as far as its time window goes). Each such tab keeps its stream running on the firewall, and with
+the temperature graph shown it also keeps you logged in, as a visible dashboard does. A computer
+that sleeps still leaves a gap. DNS Health+ needs no option: its counter gives the average query
+rate for the time you were away.
+
 **Access.** The *Dashboard: Dashboard Plus widgets* privilege covers only the plugin's own system
 details. The data a widget shows from OPNsense itself stays under OPNsense's own privileges, as for
 OPNsense's own widgets: a user sees a widget only with the privileges for everything it reads (for

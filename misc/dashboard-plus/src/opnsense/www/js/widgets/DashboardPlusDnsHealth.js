@@ -478,7 +478,13 @@ export default class DashboardPlusDnsHealth extends DashboardPlusWidget(BaseWidg
                 ? serverAt - this.previousSample.serverAt : (now - this.previousSample.at) / 1000;
             const delta = totalQueries - this.previousSample.queries;
             if (elapsed > 0 && delta >= 0) {
-                this.queryRateSamples.push({at: now, ratePerSecond: delta / elapsed});
+                const ratePerSecond = delta / elapsed;
+                if (now - this.previousSample.at > 3 * QUERY_RATE_POLL_MS) {
+                    // nothing was read for a while (the tab was hidden): the counter still gives
+                    // the average over that time, so draw it over all of it
+                    this.queryRateSamples.push({at: Math.max(this.previousSample.at + 1, now - 60 * 1000), ratePerSecond});
+                }
+                this.queryRateSamples.push({at: now, ratePerSecond});
             }
         }
         this.queryRateSamples = this.queryRateSamples.filter(sample => sample.at >= now - 60 * 1000);
@@ -678,7 +684,8 @@ export default class DashboardPlusDnsHealth extends DashboardPlusWidget(BaseWidg
     }
 
     async _pollQueryRate() {
-        if (this.loading || this.queryRatePolling) {
+        // like the regular refresh, nothing is read in a hidden tab
+        if (this.loading || this.queryRatePolling || document.hidden) {
             return;
         }
         this.queryRatePolling = true;
@@ -697,8 +704,18 @@ export default class DashboardPlusDnsHealth extends DashboardPlusWidget(BaseWidg
         }
     }
 
+    onVisibilityChanged(visible) {
+        super.onVisibilityChanged(visible);
+        if (visible && this.queryRateTimer) {
+            this._pollQueryRate().catch(() => {});
+        }
+    }
+
     _startQueryRatePolling() {
         clearInterval(this.queryRateTimer);
+        if (this.closed) {
+            return;
+        }
         this.queryRateTimer = setInterval(() => {
             this._pollQueryRate().catch(() => {});
         }, QUERY_RATE_POLL_MS);

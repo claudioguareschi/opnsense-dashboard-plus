@@ -47,11 +47,15 @@ const watchEditMode = () => () => {};
 
 const COMMON_IMPORT = /const \{[^}]+\}\s*=\s*await import\(`\.\/DashboardPlusCommon\.js\$\{new URL\(import\.meta\.url\)\.search\}`\);/;
 
-/** Load a browser widget in Node with only the shared widget primitives it uses in unit tests. */
-export async function loadBrowserWidget(path) {
+/**
+ * Load a browser widget in Node with only the shared widget primitives it uses in unit tests, or
+ * (realCommon) with DashboardPlusCommon.js itself, over the given BaseWidget.
+ */
+export async function loadBrowserWidget(path, {realCommon = false, base = null} = {}) {
+    globalThis.document ??= {hidden: false};
     const previousBaseWidget = globalThis.BaseWidget;
     const previousTableWidget = globalThis.BaseTableWidget;
-    globalThis.BaseWidget = class {
+    globalThis.BaseWidget = base ?? class {
         constructor(config = {}) {
             this.config = config;
             this.id = config.id || 'test-widget';
@@ -60,7 +64,10 @@ export async function loadBrowserWidget(path) {
     };
     globalThis.BaseTableWidget = class extends globalThis.BaseWidget {};
     try {
-        const source = (await readFile(path, 'utf8')).replace(COMMON_IMPORT, COMMON_STUB);
+        const common = realCommon
+            ? `data:text/javascript;base64,${(await readFile(new URL('./DashboardPlusCommon.js', path))).toString('base64')}` : null;
+        const source = (await readFile(path, 'utf8')).replace(COMMON_IMPORT, statement => (common
+            ? statement.replace(/await import\(.*\);$/, `await import(${JSON.stringify(common)});`) : COMMON_STUB));
         return (await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)).default;
     } finally {
         globalThis.BaseWidget = previousBaseWidget;

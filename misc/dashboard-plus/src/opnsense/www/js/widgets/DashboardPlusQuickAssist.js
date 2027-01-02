@@ -524,6 +524,7 @@ export default class DashboardPlusQuickAssist extends DashboardPlusWidget(BaseWi
     }
 
     onWidgetClose() {
+        super.onWidgetClose();
         this.chart?.destroy();
         this.chart = null;
     }

@@ -15,6 +15,7 @@ export default class DashboardPlusTraffic extends DashboardPlusWidget(BaseWidget
         this.currentConfig = null;
         this.interfaceColors = {};
         this.windowDuration = 60000;
+        this.streamStarted = false;
         this.directionColors = {
             inbytes: {line: '#2ca02c', fill: 'rgba(44, 160, 44, 0.28)'},
             outbytes: {line: '#ff7f0e', fill: 'rgba(255, 127, 14, 0.28)'}
@@ -190,21 +191,57 @@ export default class DashboardPlusTraffic extends DashboardPlusWidget(BaseWidget
         this.config.callbacks?.updateGrid?.();
     }
 
-    _appendPoint(chart, intf, sample, time) {
+    /*
+     * A stream counts bytes from its own start, so the first message of every connection is only
+     * a baseline: dividing it by the time since the last one would draw a drop to zero. The line
+     * breaks there instead.
+     */
+    _appendPoint(chart, intf, sample, time, baseline = false) {
+        const now = Date.now();
         chart.config.data.datasets.forEach(dataset => {
             if (dataset.intf !== intf) {
                 return;
             }
             const elapsed = time - dataset.lastTime;
-            if (elapsed > 0) {
-                dataset.data.push({x: Date.now(), y: Math.round((sample[dataset.direction] / elapsed) * 8)});
+            if (baseline) {
+                if (dataset.data.length) {
+                    dataset.data.push({x: now, y: null});
+                }
+            } else if (elapsed > 0) {
+                dataset.data.push({x: now, y: Math.round((sample[dataset.direction] / elapsed) * 8)});
             }
             dataset.lastTime = time;
+            if (document.hidden) {
+                // the chart drops what left the window only while it draws
+                const expired = dataset.data.findIndex(point => point.x >= now - this.windowDuration - 10000);
+                dataset.data.splice(0, Math.max(0, expired));
+            }
         });
+    }
+
+    openEventSource(url, onMessage) {
+        super.openEventSource(url, onMessage);
+        // also when the browser reconnects by itself
+        this.eventSource?.addEventListener('open', () => {
+            this.streamStarted = true;
+        });
+    }
+
+    _updateCharts() {
+        if (!document.hidden) {
+            Object.values(this.charts).forEach(chart => chart.update('quiet'));
+        }
+    }
+
+    onVisibilityChanged(visible) {
+        super.onVisibilityChanged(visible);
+        this._updateCharts();
     }
 
     async _onMessage(event) {
         const data = JSON.parse(event.data);
+        const baseline = this.streamStarted;
+        this.streamStarted = false;
         this.lastData = data;
         // Messages arrive every second while the first build awaits the widget config;
         // share one build so the canvases are never claimed twice.
@@ -217,9 +254,9 @@ export default class DashboardPlusTraffic extends DashboardPlusWidget(BaseWidget
         });
         await this.buildPromise;
         Object.entries(data.interfaces).forEach(([id, sample]) => {
-            Object.values(this.charts).forEach(chart => this._appendPoint(chart, id, sample, data.time));
+            Object.values(this.charts).forEach(chart => this._appendPoint(chart, id, sample, data.time, baseline));
         });
-        Object.values(this.charts).forEach(chart => chart.update('quiet'));
+        this._updateCharts();
     }
 
     getMarkup() {
@@ -300,7 +337,8 @@ export default class DashboardPlusTraffic extends DashboardPlusWidget(BaseWidget
                     {value: '300', label: this.translations.minutes_5}
                 ],
                 default: '60'
-            }
+            },
+            background_history: this.backgroundHistoryOption()
         };
     }
 
