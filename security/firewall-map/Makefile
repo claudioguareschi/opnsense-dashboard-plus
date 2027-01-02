@@ -1,5 +1,5 @@
 PLUGIN_NAME=		firewall-map
-PLUGIN_VERSION=		0.68
+PLUGIN_VERSION=		0.69
 PLUGIN_COMMENT=		Live geographic firewall flow visualization
 PLUGIN_MAINTAINER=	cguareschimd@gmail.com
 PLUGIN_WWW=		https://github.com/claudioguareschi/opnsense-dashboard-plus

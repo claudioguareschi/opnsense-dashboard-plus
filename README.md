@@ -647,6 +647,16 @@ versions and signs the whole catalog.
 
 ## Changelog
 
+- **0.69** (all packages): Dashboard Plus graphs can keep their history in a hidden browser tab.
+  - Traffic Graph+ and System Metrics+ have a *Keep history while the tab is hidden* option, off by
+    default, for watching a transfer from another tab (the idea of PR #35 by killayaw).
+  - DNS Health+ no longer reads its query counter every two seconds in a hidden tab. On return its
+    graph shows the average rate over the time you were away.
+  - Traffic Graph+ shows a gap after the tab was hidden or its stream reconnected, not a drop to
+    zero that never happened.
+  - A live graph's stream no longer comes back in a hidden tab or after its widget was removed, and
+    QuickAssist+, CARP+ and Services+ no longer refresh once removed.
+  - Firewall Map+ and VNStat Traffic+ are unchanged apart from the version.
 - **0.68** (all packages): Firewall Map+ shows clients sent through a VPN from behind another router.
   - On a firewall with no public address of its own (the WAN is behind another router), clients
     policy-routed into a VPN tunnel and translated to its address were missing and the map stayed
