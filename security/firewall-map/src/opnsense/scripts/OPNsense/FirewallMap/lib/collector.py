@@ -58,10 +58,11 @@ import zlib
 from . import classification, common, evidence as evidence_facts, profiles
 
 HELPER = "/usr/local/libexec/firewallmap-collector"
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 # the banner's first two fields are the same in every protocol; the rest is protocol 1's
 BANNER_PROTOCOL = re.compile(rb"^FMCOLLECTOR protocol=(\d{1,9})[ \n]")
-BANNER = re.compile(rb"^FMCOLLECTOR protocol=2 pf_state_version=(\d{1,10}) freebsd_version=(\d{1,10})\n$")
+BANNER = re.compile(rb"^FMCOLLECTOR protocol=%d pf_state_version=(\d{1,10}) freebsd_version=(\d{1,10})\n$"
+                    % PROTOCOL_VERSION)
 MAX_FRAME = 4096
 # a response must complete within this; the window grows with the helper's own measured cost
 READ_TIMEOUT = 20
@@ -165,7 +166,7 @@ CADENCE_REASONS = ("floor", "duty", "memory", "refused")
 REGIMES = ("exact", "bounded")
 QUALITY = {"discovery": ("exact", "bounded"), "ranking": ("exact", "warming", "bounded"),
            "attribution": ("exact", "warming", "partial")}
-_FOOTER = struct.Struct("!IIQQQQQQQQQQQQQQI")
+_FOOTER = struct.Struct("!IIQQQQQQQQQQQQQQQI")
 
 
 class CollectorError(RuntimeError):
@@ -621,7 +622,7 @@ def _decode(stream, process, query_keys, require_threat_summary, flow_limit=RANK
             raise CollectorError("unknown FMAGG5 record")
     if threats_present is None or telemetry is None or footer is None:
         raise CollectorError("incomplete FMAGG5 response")
-    (outcome, context_kind, actual, limit, seen, retained, mapped, flow_total, flows_sent, candidates_sent,
+    (outcome, context_kind, actual, limit, seen, retained, mapped, unplaced, flow_total, flows_sent, candidates_sent,
      matches_sent, remotes_sent, remote_candidates_sent, classified_sent, class_sets_sent, snapshot_sent,
      expected) = footer
     records = (flows, candidates, matches, threat_remotes, threat_candidates, remotes, class_sets, snapshot)
@@ -629,7 +630,7 @@ def _decode(stream, process, query_keys, require_threat_summary, flow_limit=RANK
             or (flows_sent, candidates_sent, matches_sent, remotes_sent, remote_candidates_sent, classified_sent,
                 class_sets_sent, snapshot_sent) != tuple(map(len, records)) \
             or len({(item["local"], item["remote"], item["owner"]) for item in snapshot}) != len(snapshot) \
-            or len(flows) > flow_limit or not mapped <= retained <= seen \
+            or len(flows) > flow_limit or not mapped + unplaced <= retained <= seen \
             or sum(flow["states"] for flow in flows) > mapped \
             or (outcome and (any(records) or threats_present)):
         raise CollectorError("FMAGG5 completion validation failed")
@@ -655,7 +656,8 @@ def _decode(stream, process, query_keys, require_threat_summary, flow_limit=RANK
             "baseline": telemetry["interval"] < 0,
             "refused": refused and {"reason": refused, "kind": chr(context_kind) if context_kind else None,
                                     "actual": actual, "limit": limit},
-            "counts": {"states": seen, "retained": retained, "mapped": mapped, "flows": flow_total,
+            # unplaced: states that should have been flows but carry no address of this firewall
+            "counts": {"states": seen, "retained": retained, "mapped": mapped, "unplaced": unplaced, "flows": flow_total,
                        "flows_estimated": bool(telemetry["flows_estimated"]),
                        "tracked_flows": telemetry["tracked_flows"],
                        "captured_flows": len(flows), "candidates": len(candidates), "matches": len(matches),
@@ -827,7 +829,7 @@ class CollectorEngine:
             return {"flows": [], "candidates": [], "matches": {}, "threat_remotes": [], "threat_candidates": [],
                     "classified": {}, "class_sets": [], "remotes": {}, "snapshot_candidates": [],
                     "threat_summary": False, "telemetry": None, "baseline": False, "refused": refused,
-                    "counts": {"states": 0, "retained": 0, "mapped": 0, "flows": 0, "captured_flows": 0,
+                    "counts": {"states": 0, "retained": 0, "mapped": 0, "unplaced": 0, "flows": 0, "captured_flows": 0,
                                "candidates": 0, "matches": 0, "threat_remotes": 0, "threat_candidates": 0},
                     "helper": dict(self.metadata or {}, starts=self.starts)}
         if self.process is None or self.process.poll() is not None:

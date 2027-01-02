@@ -267,6 +267,11 @@ def flow_endpoints(record, local_addresses, networks=None, interface_addresses=N
     src = record["src"]["address"]
     dst = record["dst"]["address"]
     nat = record["nat"]["address"] if record["nat"] else None
+    own = own_addresses(interface_addresses)
+    outside = lambda address: (public_ip(address) and address not in local_addresses  # noqa: E731
+                               and not _network_device(address, networks or []))
+    has_origin = lambda address: any(  # noqa: E731
+        ipaddress.ip_address(item).version == ipaddress.ip_address(address).version for item in local_addresses)
     if nat and public_ip(nat):
         local = nat
     elif src in local_addresses:
@@ -281,15 +286,16 @@ def flow_endpoints(record, local_addresses, networks=None, interface_addresses=N
             and record.get("origif") == primary_wan_device and nat in (interface_addresses or {}).get(primary_wan_device, set()):
         # An upstream port forward followed by this firewall's own port forward.
         local = nat
-    elif nat and private_ip(src) and public_ip(dst) and local_addresses:
+    elif nat and private_ip(src) and public_ip(dst) and has_origin(dst):
         # outbound NAT to a tunnel address (e.g. a WireGuard or IPsec egress): draw it from the
         # firewall's own location, the egress interface tells which path it took
-        try:
-            version = ipaddress.ip_address(dst).version
-            local = min(address for address in local_addresses if ipaddress.ip_address(address).version == version)
-        except (TypeError, ValueError):
-            return None
-        return local, dst
+        version = ipaddress.ip_address(dst).version
+        return min(address for address in local_addresses if ipaddress.ip_address(address).version == version), dst
+    elif nat and record["direction"] == "out" and private_ip(src) and src in own and outside(dst):
+        # no public address to draw it from: NAT onto the firewall's own private address (#34)
+        local = src
+    elif nat and record["direction"] == "in" and private_ip(nat) and nat in own and outside(src) and not has_origin(src):
+        local = nat
     else:
         # With a routed prefix there is no NAT and neither state endpoint is an address assigned
         # to the firewall. Identify the protected endpoint from the interface networks, then draw

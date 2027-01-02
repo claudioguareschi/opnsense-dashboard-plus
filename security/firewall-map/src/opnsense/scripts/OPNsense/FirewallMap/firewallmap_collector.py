@@ -1448,6 +1448,8 @@ class Collector:
                     current["classifier_stale"] = stale
                 current.update(helper=sample.get("helper"), telemetry=telemetry or None,
                                baseline=sample["baseline"], refused=refused, states=sample["counts"]["states"],
+                               mapped_states=sample["counts"].get("mapped"),
+                               unplaced_states=sample["counts"].get("unplaced"),
                                threat_remotes_omitted=omitted, last_sample_at=time.time(),
                                state_limit=telemetry.get("state_limit", current.get("state_limit")),
                                ranked_flows=None if refused else len(sample.get("flows") or []))

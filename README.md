@@ -300,7 +300,9 @@ until it is switched on.*
     VPN it opens itself); or manual latitude and longitude, which win. Every interface with an
     upstream gateway counts as a WAN, whatever its name in OPNsense (a WAN on `opt1`, a
     second WAN, a backup that takes over when the primary is down), and so does whichever
-    interface carries the default route right now;
+    interface carries the default route right now. Clients sent through a VPN tunnel (policy
+    routing with outbound NAT to the tunnel's address) are drawn from the same location, also
+    when the WAN itself is private;
     and *IPv6 location*: IPv6 joins the IPv4 location when any precise IPv6 location of the
     firewall, its inside prefixes first, is within 50 km of it or within the two locations'
     accuracy. A location known only by country never counts, and tunnel and VPN interfaces are
@@ -389,12 +391,14 @@ per line (`192.168.1.25 10`, `192.168.10.0/24 3`).*
 is running (with the usual start, stop and restart controls), how fresh the geolocation database, the
 threat feeds and the AbuseIPDB blacklist are, and any download errors. Each has an *Update now* button.
 Its *State collector* section shows the state collector (`/usr/local/libexec/firewallmap-collector`):
-whether it is running, its collector protocol and the expected one (1), its process, restarts and the
+whether it is running, its collector protocol and the expected one, its process, restarts and the
 PF state ABI it was built for, the state limit its memory budget allows, the cost of the last sample,
 the flows on the map (the last sample's ranked flows of the maximum), whether the classification
 snapshot is current (a failed refresh keeps the previous PF tables, marked stale, with the reason),
-anything left out (unsupported states, candidates or threat remotes over their budgets) and the last
-refusal or error. A collector that speaks another protocol means the package's components come from
+anything left out (unsupported states, candidates or threat remotes over their budgets, connections
+the map has no address of the firewall to start from) and the last refusal or error. When more
+connections lack a starting point than are drawn, *Problems* says so: typically another router does
+the NAT, so PF's states never name this firewall. A collector that speaks another protocol means the package's components come from
 different versions: the status says *Incompatible* and the fix is to reinstall or upgrade the
 Firewall Map package. An administrator can check the collector against the running kernel with
 `configctl firewallmap collector selftest`.

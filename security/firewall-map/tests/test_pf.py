@@ -300,6 +300,15 @@ vlan03: flags=1008843<UP,BROADCAST,RUNNING> metric 0 mtu 1500
         self.assertIsNone(PF.flow_endpoints(record, set(), interface_addresses=topology,
                                             primary_wan_device="igb1"))
 
+    def test_nat_onto_any_own_address_without_a_public_one(self):
+        # #34: a tunnel address on an interface that is not the WAN
+        record = PF.parse_states(self.NAT_OUT.replace("1.2.3.163:19421", "10.5.0.2:19421"))[0]
+        topology = {"igb1": {"192.168.0.2"}, "wg0": {"10.5.0.2"}}
+        self.assertEqual(PF.flow_endpoints(record, set(), interface_addresses=topology, primary_wan_device="igb1"),
+                         ("10.5.0.2", "34.209.15.107"))
+        self.assertEqual(PF.flow_endpoints(record, {"1.2.3.163"}, interface_addresses=topology,
+                                           primary_wan_device="igb1"), ("1.2.3.163", "34.209.15.107"))
+
     def test_maps_inside_host_to_interface_and_name(self):
         networks = PF.interface_networks(self.IFCONFIG)
         self.assertIn(("192.168.30.250/32", "vlan03"), [(str(network), device) for network, device in networks])

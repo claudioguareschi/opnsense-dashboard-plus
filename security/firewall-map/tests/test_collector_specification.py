@@ -128,8 +128,9 @@ class SpecificationTest(unittest.TestCase):
 
     def test_every_wan_device_anchors_its_private_wan_flows(self):
         """Multi-WAN behind upstream NATs, or a WAN assigned to optX (#24, #26): the states of a
-        second private WAN are anchored on that WAN's own address as long as it is among the W
-        rows; a device that is not one is not a WAN, so its flows have no anchor."""
+        second private WAN are anchored on that WAN's own address. With no public address on the
+        firewall a device outside the W rows is too (#34); with one, only a W row's device is:
+        another's flows are drawn from the public address."""
         networks = [LAN_NET, (ipaddress.ip_network("192.168.1.0/24"), "wan0"),
                     (ipaddress.ip_network("192.168.5.0/24"), "igb3")]
         assigned = {"wan0": {"192.168.1.2"}, "igb3": {"192.168.5.2"}}
@@ -145,7 +146,67 @@ class SpecificationTest(unittest.TestCase):
                          [("192.168.1.2", "1.1.1.1", "10.0.0.2"), ("192.168.5.2", "1.1.1.1", "10.0.0.3")])
         only_backup = dict(both, wan=["igb3"])
         _, second = self.run_scenario(samples, only_backup)
-        self.assertEqual([flow["key"] for flow in second["flows"]], [("192.168.5.2", "1.1.1.1", "10.0.0.3")])
+        self.assertEqual(sorted(flow["key"] for flow in second["flows"]),
+                         [("192.168.1.2", "1.1.1.1", "10.0.0.2"), ("192.168.5.2", "1.1.1.1", "10.0.0.3")])
+        _, second = self.run_scenario(samples, dict(only_backup, local={WAN}))
+        self.assertEqual(sorted(flow["key"] for flow in second["flows"]),
+                         [("192.168.5.2", "1.1.1.1", "10.0.0.3"), (WAN, "1.1.1.1", "10.0.0.2")])
+
+    # #34: a private WAN behind the provider's router, LAN clients policy-routed into WireGuard
+    TUNNEL = {"local": set(), "wan": ["wan0"],
+              "networks": [(ipaddress.ip_network("10.5.0.2/32"), "wg0"), LAN_NET,
+                           (ipaddress.ip_network("192.168.128.0/23"), "wan0")],
+              "assigned": {"lan0": {"10.0.0.1"}, "wan0": {"192.168.129.8"}, "wg0": {"10.5.0.2"}}}
+    TUNNEL_LAN = ("10.0.0.2:40000", "1.1.1.1:443", "10.0.0.2:40000", "1.1.1.1:443")
+    TUNNEL_NAT = ("1.1.1.1:443", "10.5.0.2:50000", "1.1.1.1:443", "10.0.0.2:40000")
+
+    def keys_and_unplaced(self, rows, context):
+        """The flows of `rows` (direction, keys, interface), and the states with no place."""
+        sample = [state(number, direction, keys, (300, 500, 3, 5), interface=device, original=device)
+                  for number, (direction, keys, device) in enumerate(rows, 1)]
+        (result,) = self.run_scenario({1: sample}, context)
+        return sorted(flow["key"] for flow in result["flows"]), result["counts"]["unplaced"]
+
+    def test_clients_natted_into_a_tunnel_without_any_public_address(self):
+        rows = [("in", self.TUNNEL_LAN, "lan0"), ("out", self.TUNNEL_NAT, "wg0")]
+        self.assertEqual(self.keys_and_unplaced(rows, self.TUNNEL), ([("10.5.0.2", "1.1.1.1", "10.0.0.2")], 0))
+        # a public address of the other family is no place for an IPv4 flow
+        ipv6_only = dict(self.TUNNEL, local={"2606:4700:4700::9"})
+        self.assertEqual(self.keys_and_unplaced(rows, ipv6_only), ([("10.5.0.2", "1.1.1.1", "10.0.0.2")], 0))
+
+    def test_a_tunnel_beside_a_public_wan_is_drawn_from_the_public_address(self):
+        context = dict(self.TUNNEL, local={WAN}, assigned=dict(self.TUNNEL["assigned"], wan0={WAN}))
+        rows = [("in", self.TUNNEL_LAN, "lan0"), ("out", self.TUNNEL_NAT, "wg0")]
+        self.assertEqual(self.keys_and_unplaced(rows, context), ([(WAN, "1.1.1.1", "10.0.0.2")], 0))
+
+    def test_a_port_forward_through_a_tunnel(self):
+        forward = ("8.8.4.4:55000", "10.5.0.2:443", "8.8.4.4:55000", "10.0.0.5:8443")
+        self.assertEqual(self.keys_and_unplaced([("in", forward, "wg0")], self.TUNNEL),
+                         ([("10.5.0.2", "8.8.4.4", "10.0.0.5")], 0))
+        # a firewall with a public address keeps drawing nothing for it; now it is counted
+        context = dict(self.TUNNEL, local={WAN}, assigned=dict(self.TUNNEL["assigned"], wan0={WAN}))
+        self.assertEqual(self.keys_and_unplaced([("in", forward, "wg0")], context), ([], 1))
+
+    def test_a_routed_public_inside_host_is_never_the_remote_side(self):
+        # an inside host with a public address uses a port forward on the firewall's LAN address,
+        # or is reached through NAT onto it: inside traffic, neither drawn nor missing
+        context = dict(self.TUNNEL, networks=[self.TUNNEL["networks"][0], (ipaddress.ip_network("9.9.9.0/24"), "dmz0"), *self.TUNNEL["networks"][1:]])
+        forward = ("9.9.9.7:55000", "10.0.0.1:443", "9.9.9.7:55000", "10.0.0.5:8443")
+        outbound = ("9.9.9.7:443", "10.0.0.1:50000", "9.9.9.7:443", "10.0.0.2:40000")
+        self.assertEqual(self.keys_and_unplaced([("in", forward, "dmz0"), ("out", outbound, "dmz0")], context), ([], 0))
+
+    def test_states_with_no_place_on_the_map_are_counted(self):
+        # outbound NAT switched off (the router before this firewall does it): nothing to draw from
+        routed = ("1.1.1.1:443", "10.0.0.2:40000", "1.1.1.1:443", "10.0.0.2:40000")
+        self.assertEqual(self.keys_and_unplaced([("in", self.TUNNEL_LAN, "lan0"), ("out", routed, "wan0")], self.TUNNEL),
+                         ([], 1))
+        # NAT onto an address none of its interfaces has
+        elsewhere = ("1.1.1.1:443", "10.66.0.9:50000", "1.1.1.1:443", "10.0.0.2:40000")
+        self.assertEqual(self.keys_and_unplaced([("out", elsewhere, "wg0")], self.TUNNEL), ([], 1))
+        # not counted: the firewall's own traffic, and a LAN client redirected to its DNS
+        own = ("8.8.8.8:53", "192.168.129.8:50000", "8.8.8.8:53", "192.168.129.8:50000")
+        redirected = ("10.0.0.2:40000", "8.8.8.8:53", "10.0.0.2:40000", "127.0.0.1:53")
+        self.assertEqual(self.keys_and_unplaced([("out", own, "wan0"), ("in", redirected, "lan0")], self.TUNNEL), ([], 0))
 
     def test_the_firewalls_own_addresses_are_never_inside_hosts(self):
         """The firewall's private transit address (a second WAN, a tunnel) it originates NAT'd

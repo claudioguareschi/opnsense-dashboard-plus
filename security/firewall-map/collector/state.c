@@ -70,6 +70,12 @@ uint64_t state_packets_to_remote(const struct state *s, bool remote_initiated) {
   return s->pf_packets[remote_initiated ? FM_PF_REVERSE : FM_PF_FORWARD];
 }
 
+/* A host beyond this firewall: public, not its own address, on none of its
+ * networks (a routed public prefix is inside). */
+static bool is_outside(const struct context *ctx, struct addr a) {
+  return is_public(ctx, a) && !context_is_local(ctx, a) && !context_device(ctx, a, NULL);
+}
+
 /* Context local addresses arrive in Python's lexical order, not binary order.
  */
 static int origin(const struct context *ctx, struct addr other,
@@ -86,6 +92,11 @@ static int origin(const struct context *ctx, struct addr other,
       }
     }
   return found;
+}
+
+static bool has_origin(const struct context *ctx, struct addr other) {
+  struct addr unused;
+  return origin(ctx, other, "", 0, &unused);
 }
 
 size_t state_tuple(unsigned char *b, unsigned proto, struct endpoint inside,
@@ -218,12 +229,24 @@ bool state_normalize(const struct state *s, const struct context *ctx,
            context_is_wan_address(ctx, nat.a))
     loc = nat.a;
   else if (has_nat && (src_flags & FM_PRIVATE) && (dst_flags & FM_PUBLIC) &&
-           ctx->nl) {
-    if (!origin(ctx, dst.a, s->original_interface, 0, &loc))
-      return true;
+           ctx->nl && origin(ctx, dst.a, s->original_interface, 0, &loc)) {
     remote = dst.a;
     tunnel = 1;
-  } else {
+  }
+  /* No public firewall address of this family to draw it from (#34: a WAN
+   * behind an upstream NAT, clients policy-routed into a VPN tunnel and NATed
+   * to its address): NAT onto an address of the firewall's own interfaces
+   * anchors the state there, outbound and for a port forward in, whatever the
+   * interface's role. A firewall with a public address never gets here. */
+  else if (has_nat && direction == FM_OUT && (src_flags & FM_PRIVATE) &&
+           (dst_flags & FM_PUBLIC) && !has_origin(ctx, dst.a) &&
+           context_is_assigned(ctx, src.a) && is_outside(ctx, dst.a))
+    loc = src.a;
+  else if (has_nat && direction == FM_IN && (nat_flags & FM_PRIVATE) &&
+           (src_flags & FM_PUBLIC) && !has_origin(ctx, src.a) &&
+           context_is_assigned(ctx, nat.a) && is_outside(ctx, src.a))
+    loc = nat.a;
+  else {
     if (!ctx->nn || !inside || !(inside_flags & FM_PUBLIC))
       return true;
     struct endpoint *far = inside == &src ? &dst : &src;
@@ -262,4 +285,14 @@ bool state_normalize(const struct state *s, const struct context *ctx,
   v->outside_view = !remote_initiated ? src : has_nat ? nat : dst;
   v->mapped = true;
   return true;
+}
+
+bool state_unplaced(const struct state *s, const struct context *ctx,
+                    const struct state_view *v) {
+  if (!v->retained || v->mapped)
+    return false;
+  if (s->pf_direction == FM_IN)
+    return v->pf.translated && is_outside(ctx, v->pf.initiator.a);
+  return (v->pf.translated || !context_is_assigned(ctx, v->pf.initiator.a)) &&
+         is_outside(ctx, v->pf.responder.a);
 }

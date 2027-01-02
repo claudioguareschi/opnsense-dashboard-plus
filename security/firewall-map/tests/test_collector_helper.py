@@ -105,8 +105,8 @@ def response(records, outcome=(0, 0, 0, 0), counts=None, corrupt=0, magic=b"FMAG
     kinds = [record[0] for record in records if record]
     sent = counts or (kinds.count(1), kinds.count(2), kinds.count(5), kinds.count(3), kinds.count(4),
                       kinds.count(7), kinds.count(8), kinds.count(10))
-    seen = (1, 1, 1, sent[0])
-    tail = b"\xff" + struct.pack("!IIQQQQQQQQQQQQQQI", *outcome, *seen, *sent, (checksum + corrupt) & 0xffffffff)
+    seen = (1, 1, 1, 0, sent[0])  # states, retained, mapped, unplaced, flows
+    tail = b"\xff" + struct.pack("!IIQQQQQQQQQQQQQQQI", *outcome, *seen, *sent, (checksum + corrupt) & 0xffffffff)
     return magic + body + (frame(tail) if footer else b"")
 
 

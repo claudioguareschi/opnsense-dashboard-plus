@@ -123,6 +123,7 @@
             engine_sample: {{ lang._('%s states: PF read %s ms, processing %s ms, memory peak %s')|json_encode }},
             engine_baseline: {{ lang._('first sample of this process: no rates yet')|json_encode }},
             engine_omitted: {{ lang._('%s states skipped (unsupported address-family translation), %s candidates and %s threat remotes over their budgets, %s recent tuples evicted')|json_encode }},
+            engine_unplaced: {{ lang._('%s connections with outside hosts cannot be drawn: the map has no address of this firewall to start them from (for example, when another router does the NAT)')|json_encode }},
             engine_rejected: {{ lang._('%s filter log and %s IDS lines rejected')|json_encode }},
             lifetimes: {{ lang._('Invalid PF state lifetimes skipped: %s of %s PF records (no state can last longer than %s s)')|json_encode }},
             lifetimes_unavailable: {{ lang._('Not validated: the PF timeouts could not be read (error %s), so every PF state is kept')|json_encode }},
@@ -227,9 +228,13 @@
             ].filter(Boolean).join(' · ')).join('<br>') : '—');
             $('#engine-ranked').text(Number.isInteger(engine.ranked_flows) && engine.ranked_flows_limit
                 ? fill(T.engine_ranked, count(engine.ranked_flows), count(engine.ranked_flows_limit)) : '—');
-            $('#engine-omitted').text(telemetry.sequence ? fill(T.engine_omitted, count(telemetry.skipped_af_translation),
+            // connections the map has no starting point for: a problem when they outnumber those it
+            // draws (an empty map, #34), a note when they are a few
+            const unplaced = engine.unplaced_states || 0;
+            $('#engine-omitted').html(telemetry.sequence ? escape(fill(T.engine_omitted, count(telemetry.skipped_af_translation),
                 count(telemetry.candidates_omitted), count(telemetry.threat_remotes_omitted),
-                count(telemetry.event_history_evicted)) : '—');
+                count(telemetry.event_history_evicted)))
+                + (unplaced ? `<br>${escape(fill(T.engine_unplaced, count(unplaced)))}` : '') : '—');
             // PF states with an impossible lifetime never become map states; ages PF cannot have
             // measured are shown as unknown
             $('#engine-lifetimes').html(!telemetry.sequence ? '—' : (telemetry.lifetime_validation
@@ -248,7 +253,8 @@
             const problem = incompatible ? (incompatible.reason === 'protocol' ? T.engine_protocol_mismatch
                     : fill(T.engine_incompatible, incompatible.error))
                 : engine.refused ? fill(T.engine_refused, `${engine.refused.reason} (${count(engine.refused.actual)} / ${count(engine.refused.limit)})`)
-                : engine.last_error ? engine.last_error : null;
+                : engine.last_error ? engine.last_error
+                : unplaced >= 10 && unplaced > (engine.mapped_states || 0) ? fill(T.engine_unplaced, count(unplaced)) : null;
             $('#engine-problem').html(problem ? state(problem) : escape(T.none));
             // the one active ranking policy, and what a sample was taken under
             const profile = engine.ranking_profile;

@@ -122,7 +122,7 @@ bool protocol_frame(FILE *f, const void *data, size_t len, uint32_t *checksum,
 #define EVENT_RECORD_SIZE 194
 #define TELEMETRY_RECORD_SIZE 477
 #define SNAPSHOT_CANDIDATE_RECORD_SIZE 78
-#define FOOTER_RECORD_SIZE 125
+#define FOOTER_RECORD_SIZE 133
 #define CLASSIFIED_RECORD_SIZE 36
 #define CLASS_SET_RECORD_SIZE 12
 #define THREAT_REMOTE_RECORD_SIZE 58
@@ -320,6 +320,7 @@ static bool write_footer(FILE *f, struct sample_outcome outcome,
   protocol_put(&p, counts.seen, 8);
   protocol_put(&p, counts.retained, 8);
   protocol_put(&p, counts.mapped, 8);
+  protocol_put(&p, counts.unplaced, 8);
   protocol_put(&p, counts.flows, 8);
   protocol_put(&p, sent->flows, 8);
   protocol_put(&p, sent->candidates, 8);

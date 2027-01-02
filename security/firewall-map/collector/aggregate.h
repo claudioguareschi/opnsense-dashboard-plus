@@ -74,7 +74,7 @@ struct candidate_view {
   uint64_t seq, weight, association;
 };
 struct aggregate_counts {
-  uint64_t seen, retained, mapped, skipped_af_translation;
+  uint64_t seen, retained, mapped, unplaced, skipped_af_translation;
   size_t flows, candidates;
   /* bounded tiers: states of flows outside the
    * tracked set, whether exact admission ran out during the pass, flows

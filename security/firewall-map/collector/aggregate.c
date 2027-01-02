@@ -70,7 +70,7 @@ struct aggregate {
   size_t candidate_count, candidate_capacity;
   uint32_t *slots;
   size_t slot_mask;
-  uint64_t seen, retained, mapped, skipped_af_translation, forced, forced_refused,
+  uint64_t seen, retained, mapped, unplaced, skipped_af_translation, forced, forced_refused,
       candidate_evictions, join_refused;
   bool exhausted, finished;
 };
@@ -556,8 +556,10 @@ bool aggregate_add(struct aggregate *a, const struct state *s,
   a->retained++;
   if (!lan_label(a, s, &v, error))
     return false;
-  if (!v.mapped)
+  if (!v.mapped) {
+    a->unplaced += state_unplaced(s, a->ctx, &v);
     return true;
+  }
   /* every mapped state: the baseline (all of PF's counters) and IDS tuples */
   struct state_delta delta = {0};
   bool created = false;
@@ -648,6 +650,7 @@ bool aggregate_finish(struct aggregate *a, struct fm_error *error) {
 struct aggregate_counts aggregate_counts(const struct aggregate *a) {
   return (struct aggregate_counts){
       .seen = a->seen, .retained = a->retained, .mapped = a->mapped,
+      .unplaced = a->unplaced,
       .skipped_af_translation = a->skipped_af_translation, .flows = a->flows.used,
       .candidates = a->candidate_count,
       .untracked_states = a->admission.discovery ? a->admission.discovery->untracked_states : 0,

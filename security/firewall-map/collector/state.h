@@ -99,6 +99,11 @@ struct state_view {
 bool state_orient(const struct state *, struct orientation *, struct fm_error *);
 bool state_normalize(const struct state *, const struct context *,
                      struct state_view *, struct fm_error *);
+/* Whether a normalized state should have become a flow but had no firewall
+ * address to be drawn from: one leaving for an outside host, or a port forward
+ * from one. Not the LAN side of a connection (never mapped: its outbound state
+ * is), nor the firewall's own untranslated traffic. */
+bool state_unplaced(const struct state *, const struct context *, const struct state_view *);
 bool endpoint_equal(struct endpoint, struct endpoint);
 bool state_is_icmp(unsigned);
 #define FM_TUPLE_SIZE 39
