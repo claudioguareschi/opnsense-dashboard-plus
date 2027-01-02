@@ -638,6 +638,17 @@ versions and signs the whole catalog.
 
 ## Changelog
 
+- **0.68** (all packages): Firewall Map+ shows clients sent through a VPN from behind another router.
+  - On a firewall with no public address of its own (the WAN is behind another router), clients
+    policy-routed into a VPN tunnel and translated to its address were missing and the map stayed
+    empty. Their traffic is now drawn, and so are port forwards arriving through such a tunnel
+    (issue #34). Firewalls with a public address show the same flows as before.
+  - The Status page counts the connections the map has no starting point for, and lists them under
+    *Problems* when they outnumber the ones it draws.
+  - CrowdSec no longer logs *bad user agent 'firewallmap'* on every poll, and
+    `cscli bouncers list` shows the Firewall Map+ version (issue #33; PR #21 by devnull34 had
+    proposed a change there too).
+  - Dashboard Plus and VNStat Traffic+ are unchanged apart from the version.
 - **0.67.4** (all packages): Firewall Map+ reads the direction of Suricata alerts correctly.
   - An alert Suricata raises on a server's reply to a connection your side opened (a download
     flagged on the way in) is now filed as outbound, not as an inbound connection from that
